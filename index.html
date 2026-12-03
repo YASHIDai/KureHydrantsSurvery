@@ -1,0 +1,1577 @@
+<!DOCTYPE html>
+<html lang="ja">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no">
+<title>呉市 消火栓給水量 現地調査・更新マップ</title>
+<!-- Leaflet & MarkerCluster CSS -->
+<link rel="stylesheet" href="https://unpkg.com/leaflet@1.9.4/dist/leaflet.css" crossorigin="" />
+<link rel="stylesheet" href="https://unpkg.com/leaflet.markercluster@1.5.3/dist/MarkerCluster.css" />
+<link rel="stylesheet" href="https://unpkg.com/leaflet.markercluster@1.5.3/dist/MarkerCluster.Default.css" />
+<!-- Tailwind CSS -->
+<script src="https://cdn.tailwindcss.com"></script>
+<style>
+  @import url('https://fonts.googleapis.com/css2?family=Inter:wght@400;600;700;800&family=Noto+Sans+JP:wght@400;500;700;900&display=swap');
+
+  body {
+    font-family: 'Inter', 'Noto Sans JP', -apple-system, BlinkMacSystemFont, sans-serif;
+    margin: 0;
+    padding: 0;
+    height: 100vh;
+    height: 100dvh;
+    display: flex;
+    flex-direction: column;
+    overflow: hidden;
+    background-color: #f8fafc;
+  }
+
+  #map {
+    flex: 1;
+    width: 100%;
+    height: 100%;
+    z-index: 1;
+  }
+
+  /* カスタム消火栓ピン */
+  .hydrant-pin-wrap {
+    display: flex;
+    flex-direction: column;
+    align-items: center;
+    justify-content: center;
+    user-select: none;
+  }
+  .hydrant-pin {
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    border-radius: 9999px;
+    color: #ffffff;
+    font-weight: 800;
+    font-size: 10px;
+    border: 2.5px solid #ffffff;
+    box-shadow: 0 2px 6px rgba(15, 23, 42, 0.55);
+    transition: transform 0.12s ease;
+  }
+  .hydrant-pin:hover {
+    transform: scale(1.15);
+    z-index: 1000 !important;
+  }
+  .hydrant-label {
+    margin-top: 2px;
+    padding: 1px 5px;
+    border-radius: 4px;
+    font-size: 10px;
+    font-weight: 800;
+    line-height: 1.2;
+    white-space: nowrap;
+    background: rgba(255, 255, 255, 0.92);
+    color: #0f172a;
+    border: 1px solid rgba(15, 23, 42, 0.25);
+    box-shadow: 0 1px 3px rgba(0, 0, 0, 0.25);
+  }
+  /* 航空写真モード時はラベルをより高コントラストに */
+  .photo-mode .hydrant-label {
+    background: rgba(15, 23, 42, 0.92);
+    color: #ffffff;
+    border: 1px solid rgba(255, 255, 255, 0.75);
+  }
+  .hydrant-updated-ring {
+    outline: 3px solid #f59e0b;
+    outline-offset: 1px;
+  }
+  .hydrant-selected-ring {
+    outline: 4px solid #ef4444;
+    outline-offset: 2px;
+    transform: scale(1.2);
+  }
+
+  /* 現在地パルスアニメーション */
+  .gps-pulse {
+    width: 18px;
+    height: 18px;
+    border-radius: 50%;
+    background: #2563eb;
+    border: 3px solid #ffffff;
+    box-shadow: 0 0 0 6px rgba(37, 99, 235, 0.3);
+  }
+
+  /* スクロールバー調整 */
+  ::-webkit-scrollbar {
+    width: 6px;
+    height: 6px;
+  }
+  ::-webkit-scrollbar-thumb {
+    background: #cbd5e1;
+    border-radius: 3px;
+  }
+</style>
+</head>
+<body class="text-slate-800">
+
+  <!-- ヘッダーバー -->
+  <header class="bg-slate-900 text-white px-3 py-2.5 flex items-center justify-between gap-2 shadow-md z-30 shrink-0">
+    <div class="flex items-center gap-2 min-w-0">
+      <span class="bg-red-600 text-white text-xs font-extrabold px-2 py-0.5 rounded-md tracking-wider shrink-0">呉市消火栓</span>
+      <h1 class="font-bold text-sm sm:text-base truncate">給水量 現地調査・更新マップ</h1>
+      <span id="dataSourceBadge" class="hidden md:inline-block text-[11px] bg-slate-700 text-slate-200 px-2 py-0.5 rounded-full">サンプルデータ表示中</span>
+    </div>
+
+    <div class="flex items-center gap-1.5 sm:gap-2 shrink-0">
+      <!-- CSV読込 -->
+      <button type="button" onclick="document.getElementById('csvFileInput').click()"
+        class="bg-blue-600 hover:bg-blue-500 active:scale-95 text-white text-xs sm:text-sm font-bold px-3 py-2 rounded-lg shadow-sm flex items-center gap-1.5 transition cursor-pointer">
+        <span>📂</span><span>CSV読込</span>
+      </button>
+      <input type="file" id="csvFileInput" accept=".csv,text/csv" class="hidden" onchange="handleCSVUpload(event)">
+
+      <!-- CSVダウンロード -->
+      <button type="button" onclick="openExportModal()"
+        class="bg-emerald-600 hover:bg-emerald-500 active:scale-95 text-white text-xs sm:text-sm font-bold px-3 py-2 rounded-lg shadow-sm flex items-center gap-1.5 transition cursor-pointer">
+        <span>📥</span><span>CSV保存</span>
+      </button>
+    </div>
+  </header>
+
+  <!-- コントロール・絞り込みツールバー -->
+  <div class="bg-white border-b border-slate-200 px-3 py-2 flex flex-wrap items-center gap-2 z-20 shrink-0 shadow-xs">
+    <!-- 番号検索 -->
+    <div class="relative flex-1 min-w-[140px] max-w-[240px]">
+      <span class="absolute left-2.5 top-1/2 -translate-y-1/2 text-slate-400 text-xs">🔍</span>
+      <input type="text" id="searchInput" placeholder="あいまい検索 (例: にしほんしょ 12)"
+        oninput="onSearchInput()"
+        class="w-full pl-7 pr-7 py-1.5 text-xs sm:text-sm bg-slate-100 border border-slate-300 rounded-lg focus:outline-none focus:bg-white focus:border-blue-500">
+      <button type="button" id="clearSearchBtn" onclick="clearSearchInput()"
+        class="hidden absolute right-2 top-1/2 -translate-y-1/2 text-slate-400 hover:text-slate-700 text-xs font-bold px-1 cursor-pointer" title="検索をクリア">✕</button>
+    </div>
+
+    <!-- 現在地周辺（半径500m等）ボタン -->
+    <div class="flex items-center gap-1 bg-slate-100 p-1 rounded-lg border border-slate-200">
+      <button type="button" id="btnGpsRadius" onclick="activateGpsRadiusMode()"
+        class="px-2.5 py-1.5 rounded-md text-xs font-semibold flex items-center gap-1 text-slate-600 hover:bg-white hover:text-slate-900 transition cursor-pointer">
+        <span>📍</span><span>現在地周辺</span>
+      </button>
+      <button type="button" id="btnCenterRadius" onclick="activateCenterRadiusMode()"
+        title="現在の地図中心を基準に半径絞り込みを行います"
+        class="px-2.5 py-1.5 rounded-md text-xs font-extrabold flex items-center gap-1 bg-teal-600 text-white shadow-xs transition cursor-pointer">
+        <span>🎯</span><span class="hidden sm:inline">地図中心基準</span>
+      </button>
+      <select id="radiusSelect" onchange="onRadiusChange()"
+        class="text-xs font-bold bg-white border border-slate-300 rounded-md px-2 py-1.5 text-slate-700 focus:outline-none">
+        <option value="ALL" selected>全域表示</option>
+        <option value="300">半径 300m</option>
+        <option value="500">半径 500m</option>
+        <option value="1000">半径 1km</option>
+        <option value="2000">半径 2km</option>
+      </select>
+    </div>
+
+    <!-- 給水量フィルタ -->
+    <select id="flowFilterSelect" onchange="renderMarkers()"
+      class="text-xs font-semibold bg-white border border-slate-300 rounded-lg px-2.5 py-1.5 text-slate-700 focus:outline-none">
+      <option value="ALL">給水量: すべて</option>
+      <option value="ZERO">0 (未調査/不可)</option>
+      <option value="LOW">1〜999 L/min</option>
+      <option value="MID">1,000〜1,999 L/min</option>
+      <option value="HIGH">2,000 L/min以上</option>
+      <option value="UPDATED">今回更新済みのみ</option>
+    </select>
+
+    <!-- ステータス表示・リセット -->
+    <div class="ml-auto flex items-center gap-2 text-xs">
+      <span class="text-slate-600">表示: <strong id="visibleCount" class="text-slate-900 font-extrabold">0</strong> / <span id="totalCount">0</span>件</span>
+      <button type="button" onclick="openHistoryModal()"
+        class="bg-amber-100 hover:bg-amber-200 text-amber-900 border border-amber-300 px-2.5 py-1 rounded-full font-bold flex items-center gap-1 transition cursor-pointer">
+        <span>✏️ 更新済:</span><strong id="updatedCount">0</strong><span>件</span>
+      </button>
+    </div>
+  </div>
+
+  <!-- メインエリア（地図 + 詳細編集ドロワー） -->
+  <div class="relative flex-1 flex overflow-hidden">
+    <div id="map"></div>
+
+    <!-- 右上 地図レイヤー切替（国土地理院タイル） & サンプル復元 -->
+    <div class="absolute top-3 right-3 z-[800] flex flex-col items-end gap-2">
+      <div class="bg-white/95 backdrop-blur-xs border border-slate-300 rounded-xl p-1 shadow-lg flex items-center gap-1" role="group" aria-label="地図背景切替">
+        <button type="button" id="layerBtnStd" onclick="setBaseLayer('std')"
+          class="px-2.5 py-1.5 rounded-lg text-xs font-bold text-slate-700 hover:bg-slate-100 transition cursor-pointer">
+          🗺️ 標準地図
+        </button>
+        <button type="button" id="layerBtnPale" onclick="setBaseLayer('pale')"
+          class="px-2.5 py-1.5 rounded-lg text-xs font-extrabold bg-slate-900 text-white shadow-xs transition cursor-pointer">
+          📄 淡色地図
+        </button>
+        <button type="button" id="layerBtnPhoto" onclick="setBaseLayer('photo')"
+          class="px-2.5 py-1.5 rounded-lg text-xs font-bold text-slate-700 hover:bg-slate-100 transition cursor-pointer">
+          🛰️ 航空写真
+        </button>
+      </div>
+
+      <button type="button" id="btnRestoreSample" onclick="restoreSampleData()"
+        class="hidden bg-white/95 hover:bg-slate-50 text-slate-700 border border-slate-300 text-xs font-bold px-3 py-1.5 rounded-lg shadow-md cursor-pointer">
+        🔄 サンプルデータに戻す
+      </button>
+    </div>
+
+    <!-- 左下 凡例カード & 非表示・再表示切替ボタン -->
+    <div class="absolute bottom-5 left-3 z-[800] pointer-events-auto">
+      <!-- 凡例カード本体 -->
+      <div id="legendCard" class="bg-white/95 backdrop-blur-xs border border-slate-200 rounded-xl p-2.5 shadow-lg text-[11px] leading-relaxed min-w-[155px]">
+        <div class="flex items-center justify-between gap-3 mb-1">
+          <span class="font-extrabold text-slate-700">給水量 (L/min)</span>
+          <button type="button" onclick="toggleLegend(false)"
+            class="text-slate-400 hover:text-slate-700 hover:bg-slate-100 rounded px-1.5 py-0.5 text-[10px] font-bold flex items-center gap-0.5 transition cursor-pointer"
+            title="凡例を隠す">
+            <span>隠す</span><span>✕</span>
+          </button>
+        </div>
+        <div class="flex items-center gap-1.5"><span class="w-3 h-3 rounded-full bg-blue-600 inline-block border border-white shadow-xs"></span> 2,000以上</div>
+        <div class="flex items-center gap-1.5"><span class="w-3 h-3 rounded-full bg-green-600 inline-block border border-white shadow-xs"></span> 1,000〜1,999</div>
+        <div class="flex items-center gap-1.5"><span class="w-3 h-3 rounded-full bg-orange-600 inline-block border border-white shadow-xs"></span> 1〜999</div>
+        <div class="flex items-center gap-1.5"><span class="w-3 h-3 rounded-full bg-slate-500 inline-block border border-white shadow-xs"></span> 0 (未調査)</div>
+        <div class="flex items-center gap-1.5 mt-0.5 pt-0.5 border-t border-slate-200">
+          <span class="w-3 h-3 rounded-full bg-amber-500 inline-block ring-2 ring-amber-600"></span> 更新済み
+        </div>
+        <div class="text-[10px] text-slate-400 mt-1">出典: 国土地理院（地理院タイル）</div>
+      </div>
+
+      <!-- 凡例再表示用フローティングボタン（非表示時に出現） -->
+      <button type="button" id="legendShowBtn" onclick="toggleLegend(true)"
+        class="hidden bg-white/95 hover:bg-white backdrop-blur-xs border border-slate-300 rounded-full px-3 py-1.5 shadow-lg text-xs font-extrabold text-slate-700 flex items-center gap-1.5 active:scale-95 transition cursor-pointer"
+        title="ピンの凡例を再表示">
+        <span class="flex items-center -space-x-1">
+          <span class="w-2.5 h-2.5 rounded-full bg-blue-600 border border-white"></span>
+          <span class="w-2.5 h-2.5 rounded-full bg-green-600 border border-white"></span>
+          <span class="w-2.5 h-2.5 rounded-full bg-orange-600 border border-white"></span>
+        </span>
+        <span>凡例を表示</span>
+      </button>
+    </div>
+
+    <!-- 消火栓詳細・給水量更新パネル（PC: 右サイド / スマホ: 下部ボトムシート） -->
+    <aside id="detailDrawer"
+      class="hidden fixed md:static inset-x-0 bottom-0 md:w-[400px] max-h-[82dvh] md:max-h-full bg-white border-t-2 md:border-t-0 md:border-l border-blue-500 md:border-slate-200 rounded-t-2xl md:rounded-none shadow-2xl md:shadow-lg z-[1000] flex flex-col">
+      
+      <!-- パネルヘッダー -->
+      <div class="px-4 py-3 bg-slate-50 border-b border-slate-200 flex items-center justify-between rounded-t-2xl md:rounded-none shrink-0">
+        <div class="flex items-center gap-2">
+          <span class="text-lg">🚒</span>
+          <h2 id="detailId" class="text-lg font-extrabold text-slate-900">西本署1</h2>
+          <span id="detailBadge" class="text-[11px] font-bold px-2 py-0.5 rounded-full bg-slate-200 text-slate-700">未更新</span>
+        </div>
+        <button type="button" onclick="closeDetailDrawer()"
+          class="w-8 h-8 rounded-full bg-slate-200 hover:bg-slate-300 text-slate-700 font-bold flex items-center justify-center cursor-pointer">
+          ✕
+        </button>
+      </div>
+
+      <!-- パネル本体 -->
+      <div class="p-4 overflow-y-auto flex-1 space-y-3.5">
+        <!-- 位置・基準情報 -->
+        <div class="grid grid-cols-2 gap-2 bg-slate-100 p-3 rounded-xl text-xs">
+          <div>
+            <span class="text-slate-500 block text-[11px]">現在の給水量</span>
+            <strong id="detailCurrentFlow" class="text-sm font-extrabold text-blue-700">-</strong>
+          </div>
+          <div>
+            <span class="text-slate-500 block text-[11px]">元の給水量</span>
+            <strong id="detailOrigFlow" class="text-sm font-extrabold text-slate-800">-</strong>
+          </div>
+          <div>
+            <span class="text-slate-500 block text-[11px]">基準点からの距離</span>
+            <strong id="detailDistance" class="text-sm font-extrabold text-teal-700">-</strong>
+          </div>
+          <div>
+            <span class="text-slate-500 block text-[11px]">緯度 / 経度</span>
+            <strong id="detailLatLon" class="font-mono text-[11px] text-slate-700">-</strong>
+          </div>
+        </div>
+
+        <!-- Google ストリートビュー表示セクション -->
+        <div class="border border-slate-200 rounded-xl overflow-hidden bg-slate-50">
+          <div class="px-3 py-2 bg-slate-100 border-b border-slate-200 flex items-center justify-between gap-2">
+            <div class="flex items-center gap-1.5 text-xs font-extrabold text-slate-700">
+              <span>🧍</span>
+              <span>Google ストリートビュー</span>
+            </div>
+            <div class="flex items-center gap-1.5">
+              <button type="button" id="btnToggleSvEmbed" onclick="toggleStreetViewEmbed()"
+                class="text-[11px] font-bold text-slate-600 hover:text-slate-900 bg-white border border-slate-300 rounded-md px-2 py-0.5 transition cursor-pointer">
+                折りたたむ
+              </button>
+              <a id="streetViewExternalLink" href="#" target="_blank" rel="noopener noreferrer"
+                class="text-[11px] font-bold text-blue-700 hover:text-blue-800 bg-blue-50 hover:bg-blue-100 border border-blue-200 rounded-md px-2 py-0.5 flex items-center gap-1 transition">
+                <span>アプリ・別タブで開く</span><span>↗</span>
+              </a>
+            </div>
+          </div>
+          <div id="streetViewBody" class="relative w-full h-48 sm:h-56 bg-slate-900">
+            <iframe id="streetViewFrame"
+              title="Google ストリートビュー"
+              class="w-full h-full border-0"
+              loading="lazy"
+              allowfullscreen
+              referrerpolicy="no-referrer-when-downgrade"
+              src="about:blank"></iframe>
+            <div class="px-2.5 py-1 bg-slate-900/80 text-[10px] text-slate-200 flex items-center justify-between">
+              <span>※対象地点に対象撮影データがない場合は黒い画面になります</span>
+            </div>
+          </div>
+        </div>
+
+        <!-- 給水量入力 -->
+        <div>
+          <label for="inputFlow" class="block text-xs font-extrabold text-slate-700 mb-1">
+            調査後の給水量 (L/min)
+          </label>
+          <div class="flex items-center gap-2">
+            <input type="number" id="inputFlow" min="0" step="50" placeholder="0"
+              class="w-full px-3 py-2.5 text-lg font-extrabold border-2 border-slate-300 rounded-xl focus:outline-none focus:border-blue-600 bg-white">
+            <span class="text-xs font-bold text-slate-500 shrink-0">L/min</span>
+          </div>
+
+          <!-- ワンタッププリセット -->
+          <div class="grid grid-cols-4 gap-1.5 mt-2">
+            <button type="button" onclick="setPresetFlow(0)" class="py-2 text-xs font-bold bg-slate-100 hover:bg-blue-50 hover:text-blue-700 border border-slate-300 rounded-lg active:scale-95 transition cursor-pointer">0</button>
+            <button type="button" onclick="setPresetFlow(500)" class="py-2 text-xs font-bold bg-slate-100 hover:bg-blue-50 hover:text-blue-700 border border-slate-300 rounded-lg active:scale-95 transition cursor-pointer">500</button>
+            <button type="button" onclick="setPresetFlow(800)" class="py-2 text-xs font-bold bg-slate-100 hover:bg-blue-50 hover:text-blue-700 border border-slate-300 rounded-lg active:scale-95 transition cursor-pointer">800</button>
+            <button type="button" onclick="setPresetFlow(1000)" class="py-2 text-xs font-bold bg-slate-100 hover:bg-blue-50 hover:text-blue-700 border border-slate-300 rounded-lg active:scale-95 transition cursor-pointer">1,000</button>
+            <button type="button" onclick="setPresetFlow(1200)" class="py-2 text-xs font-bold bg-slate-100 hover:bg-blue-50 hover:text-blue-700 border border-slate-300 rounded-lg active:scale-95 transition cursor-pointer">1,200</button>
+            <button type="button" onclick="setPresetFlow(1500)" class="py-2 text-xs font-bold bg-slate-100 hover:bg-blue-50 hover:text-blue-700 border border-slate-300 rounded-lg active:scale-95 transition cursor-pointer">1,500</button>
+            <button type="button" onclick="setPresetFlow(1800)" class="py-2 text-xs font-bold bg-slate-100 hover:bg-blue-50 hover:text-blue-700 border border-slate-300 rounded-lg active:scale-95 transition cursor-pointer">1,800</button>
+            <button type="button" onclick="setPresetFlow(2000)" class="py-2 text-xs font-bold bg-slate-100 hover:bg-blue-50 hover:text-blue-700 border border-slate-300 rounded-lg active:scale-95 transition cursor-pointer">2,000</button>
+          </div>
+        </div>
+
+        <!-- 消火栓種別 -->
+        <div>
+          <label for="inputType" class="block text-xs font-extrabold text-slate-700 mb-1">
+            消火栓種別（任意）
+          </label>
+          <select id="inputType"
+            class="w-full px-3 py-2 text-sm border border-slate-300 rounded-xl bg-white focus:outline-none focus:border-blue-600">
+            <option value="">-- 未選択 --</option>
+            <option value="地上式単口">地上式単口</option>
+            <option value="地上式双口">地上式双口</option>
+            <option value="地下式単口">地下式単口</option>
+            <option value="地下式双口">地下式双口</option>
+            <option value="私設・その他">私設・その他</option>
+          </select>
+        </div>
+
+        <!-- 備考メモ -->
+        <div>
+          <label for="inputNote" class="block text-xs font-extrabold text-slate-700 mb-1">
+            現地調査メモ・備考（任意）
+          </label>
+          <input type="text" id="inputNote" placeholder="例: 圧力良好、蓋固着なし、周辺障害物なし"
+            class="w-full px-3 py-2 text-sm border border-slate-300 rounded-xl focus:outline-none focus:border-blue-600">
+        </div>
+
+        <div id="detailUpdatedAt" class="text-[11px] text-slate-500"></div>
+      </div>
+
+      <!-- パネルフッター -->
+      <div class="p-3 bg-slate-50 border-t border-slate-200 flex items-center gap-2 shrink-0">
+        <button type="button" id="btnRevertSingle" onclick="revertSelectedHydrant()"
+          class="hidden px-3 py-2.5 text-xs font-bold bg-white hover:bg-slate-100 text-slate-700 border border-slate-300 rounded-xl cursor-pointer">
+          元に戻す
+        </button>
+        <button type="button" onclick="saveSelectedHydrant()"
+          class="flex-1 py-2.5 px-4 text-sm font-extrabold bg-blue-600 hover:bg-blue-700 active:scale-98 text-white rounded-xl shadow-md flex items-center justify-center gap-1.5 transition cursor-pointer">
+          <span>💾</span><span>給水量を更新する</span>
+        </button>
+      </div>
+    </aside>
+  </div>
+
+  <!-- CSVダウンロード・共有選択モーダル -->
+  <div id="exportModal" class="hidden fixed inset-0 bg-slate-900/60 z-[2000] flex items-center justify-center p-4">
+    <div class="bg-white rounded-2xl max-w-md w-full shadow-2xl overflow-hidden max-h-[90dvh] flex flex-col">
+      <div class="px-4 py-3 bg-slate-50 border-b border-slate-200 flex items-center justify-between shrink-0">
+        <h3 class="font-extrabold text-base text-slate-900">📥 修正データのCSV出力・保存</h3>
+        <button type="button" onclick="closeModal('exportModal')" class="text-slate-500 hover:text-slate-800 font-bold px-2 py-1 cursor-pointer">✕</button>
+      </div>
+      <div class="p-4 space-y-3 text-xs sm:text-sm text-slate-600 overflow-y-auto">
+        <p>現在の更新内容を反映したCSV（Excel文字化け防止のBOM付きUTF-8）を保存します。</p>
+        <p id="iosExportHint" class="hidden bg-blue-50 border border-blue-200 text-blue-900 rounded-lg p-2.5 text-xs leading-relaxed">
+          📱 <strong>iPhone / iPad 対応:</strong> ボタンをタップすると共有メニューまたはダウンロード確認が開きます。「”ファイル”に保存」やメール・AirDrop送信を選択できます。
+        </p>
+
+        <!-- ① 標準フォーマット -->
+        <div class="p-3 rounded-xl border-2 border-emerald-500 bg-emerald-50/60 space-y-2">
+          <div>
+            <div class="font-extrabold text-emerald-900 text-sm">① 標準フォーマット（全件出力）</div>
+            <div class="text-xs text-emerald-800 mt-0.5">列構成: <code>消火栓番号,緯度,経度,給水量</code>（元データと同じ4列形式でそのまま上書き・再読込可能）</div>
+          </div>
+          <div class="flex flex-wrap gap-1.5 pt-1">
+            <button type="button" onclick="exportCSV('standard', 'auto')"
+              class="flex-1 bg-emerald-600 hover:bg-emerald-700 text-white font-extrabold text-xs py-2 px-3 rounded-lg shadow-xs transition cursor-pointer">
+              📥 ファイルを保存 / 共有
+            </button>
+            <button type="button" onclick="exportCSV('standard', 'copy')"
+              class="bg-white hover:bg-emerald-100 text-emerald-900 border border-emerald-400 font-bold text-xs py-2 px-2.5 rounded-lg transition cursor-pointer" title="CSVテキストをコピー">
+              📋 コピー
+            </button>
+          </div>
+        </div>
+
+        <!-- ② 詳細フォーマット -->
+        <div class="p-3 rounded-xl border border-slate-300 bg-white space-y-2">
+          <div>
+            <div class="font-extrabold text-slate-900 text-sm">② 調査履歴付き詳細フォーマット（全件出力）</div>
+            <div class="text-xs text-slate-600 mt-0.5">列構成: <code>消火栓番号,緯度,経度,給水量,変更前給水量,更新状態,種別,備考,更新日時</code></div>
+          </div>
+          <div class="flex flex-wrap gap-1.5 pt-1">
+            <button type="button" onclick="exportCSV('detailed', 'auto')"
+              class="flex-1 bg-slate-800 hover:bg-slate-900 text-white font-extrabold text-xs py-2 px-3 rounded-lg shadow-xs transition cursor-pointer">
+              📥 ファイルを保存 / 共有
+            </button>
+            <button type="button" onclick="exportCSV('detailed', 'copy')"
+              class="bg-white hover:bg-slate-100 text-slate-700 border border-slate-300 font-bold text-xs py-2 px-2.5 rounded-lg transition cursor-pointer" title="CSVテキストをコピー">
+              📋 コピー
+            </button>
+          </div>
+        </div>
+
+        <!-- ③ 差分のみ -->
+        <div class="p-3 rounded-xl border border-slate-300 bg-white space-y-2">
+          <div>
+            <div class="font-extrabold text-slate-900 text-sm">③ 今回更新した消火栓のみ（差分出力）</div>
+            <div class="text-xs text-slate-600 mt-0.5">現地で更新・種別・メモ記入したデータのみを抽出して出力します。</div>
+          </div>
+          <div class="flex flex-wrap gap-1.5 pt-1">
+            <button type="button" onclick="exportCSV('updated_only', 'auto')"
+              class="flex-1 bg-amber-600 hover:bg-amber-700 text-white font-extrabold text-xs py-2 px-3 rounded-lg shadow-xs transition cursor-pointer">
+              📥 ファイルを保存 / 共有
+            </button>
+            <button type="button" onclick="exportCSV('updated_only', 'copy')"
+              class="bg-white hover:bg-amber-50 text-amber-900 border border-amber-300 font-bold text-xs py-2 px-2.5 rounded-lg transition cursor-pointer" title="CSVテキストをコピー">
+              📋 コピー
+            </button>
+          </div>
+        </div>
+      </div>
+    </div>
+  </div>
+
+  <!-- 更新履歴一覧モーダル -->
+  <div id="historyModal" class="hidden fixed inset-0 bg-slate-900/60 z-[2000] flex items-center justify-center p-4">
+    <div class="bg-white rounded-2xl max-w-2xl w-full max-h-[85dvh] flex flex-col shadow-2xl overflow-hidden">
+      <div class="px-4 py-3 bg-slate-50 border-b border-slate-200 flex items-center justify-between shrink-0">
+        <h3 class="font-extrabold text-base text-slate-900">✏️ 更新済み消火栓一覧</h3>
+        <button type="button" onclick="closeModal('historyModal')" class="text-slate-500 hover:text-slate-800 font-bold px-2 py-1 cursor-pointer">✕</button>
+      </div>
+      <div class="p-4 overflow-y-auto flex-1 space-y-3">
+        <div class="flex flex-wrap items-center justify-between gap-2 text-xs text-slate-600">
+          <span>行をタップすると地図上の該当消火栓へ移動します。</span>
+          <button type="button" onclick="clearAllHistory()"
+            class="px-2.5 py-1.5 bg-red-100 hover:bg-red-200 text-red-800 font-bold rounded-lg cursor-pointer">
+            🗑 すべての更新をリセット
+          </button>
+        </div>
+        <div class="overflow-x-auto border border-slate-200 rounded-xl">
+          <table class="w-full text-left border-collapse text-xs">
+            <thead class="bg-slate-100 text-slate-700">
+              <tr>
+                <th class="p-2.5 border-b border-slate-200">消火栓番号</th>
+                <th class="p-2.5 border-b border-slate-200">変更前</th>
+                <th class="p-2.5 border-b border-slate-200">更新後</th>
+                <th class="p-2.5 border-b border-slate-200">種別</th>
+                <th class="p-2.5 border-b border-slate-200">備考</th>
+                <th class="p-2.5 border-b border-slate-200">更新日時</th>
+              </tr>
+            </thead>
+            <tbody id="historyTableBody" class="divide-y divide-slate-200"></tbody>
+          </table>
+        </div>
+      </div>
+    </div>
+  </div>
+
+  <!-- トースト通知 -->
+  <div id="toast"
+    class="hidden fixed bottom-6 left-1/2 -translate-x-1/2 z-[3000] bg-slate-900 text-white text-xs sm:text-sm font-bold px-4 py-2.5 rounded-xl shadow-xl border border-slate-700 max-w-[92vw] text-center">
+  </div>
+
+<!-- Leaflet & MarkerCluster JS -->
+<script src="https://unpkg.com/leaflet@1.9.4/dist/leaflet.js" crossorigin=""></script>
+<script src="https://unpkg.com/leaflet.markercluster@1.5.3/dist/leaflet.markercluster.js"></script>
+<script>
+// 初期サンプルデータ（呉市中心部・西本署・本通・宮原エリア周辺）
+const SAMPLE_HYDRANTS = [
+  { id: "西本署1", lat: 34.24185, lon: 132.566419, origFlow: 0 },
+  { id: "西本署2", lat: 34.241379, lon: 132.56762, origFlow: 2000 },
+  { id: "西本署3", lat: 34.240107, lon: 132.568707, origFlow: 2000 },
+  { id: "西本署4", lat: 34.239838, lon: 132.569349, origFlow: 1000 },
+  { id: "西本署5", lat: 34.23946, lon: 132.5695, origFlow: 2000 },
+  { id: "西本署6", lat: 34.239131, lon: 132.56869, origFlow: 2000 },
+  { id: "西本署7", lat: 34.237236, lon: 132.569195, origFlow: 800 },
+  { id: "西本署8", lat: 34.237851, lon: 132.569756, origFlow: 1000 },
+  { id: "西本署9", lat: 34.238411, lon: 132.569698, origFlow: 500 },
+  { id: "西本署10", lat: 34.238495, lon: 132.570254, origFlow: 2000 },
+  { id: "西本署11", lat: 34.237992, lon: 132.570902, origFlow: 600 },
+  { id: "西本署12", lat: 34.238866, lon: 132.570667, origFlow: 1400 },
+  { id: "西本署13", lat: 34.238958, lon: 132.5714, origFlow: 1400 },
+  { id: "西本署14", lat: 34.238105, lon: 132.572312, origFlow: 2000 },
+  { id: "西本署15", lat: 34.237709, lon: 132.573141, origFlow: 2000 },
+  { id: "西本署16", lat: 34.239019, lon: 132.572511, origFlow: 2000 },
+  { id: "西本署17", lat: 34.242715, lon: 132.567235, origFlow: 0 },
+  { id: "西本署18", lat: 34.243508, lon: 132.567829, origFlow: 1800 },
+  { id: "西本署19", lat: 34.241587, lon: 132.569629, origFlow: 2000 },
+  { id: "西本署20", lat: 34.24273, lon: 132.569184, origFlow: 2000 },
+  { id: "西本署21", lat: 34.241043, lon: 132.570885, origFlow: 2000 },
+  { id: "西本署23", lat: 34.240303, lon: 132.570664, origFlow: 0 },
+  { id: "西本署24", lat: 34.239679, lon: 132.570623, origFlow: 2000 },
+  { id: "西本署25", lat: 34.240111, lon: 132.571948, origFlow: 0 },
+  { id: "西本署26", lat: 34.23968, lon: 132.572662, origFlow: 0 },
+  { id: "西本署27", lat: 34.240931, lon: 132.564346, origFlow: 2000 },
+  { id: "西本署28", lat: 34.241408, lon: 132.564783, origFlow: 2000 },
+  { id: "西本署30", lat: 34.243069, lon: 132.56616, origFlow: 2000 },
+  { id: "西本署31", lat: 34.244266, lon: 132.566757, origFlow: 2000 },
+  { id: "西本署32", lat: 34.241672, lon: 132.562873, origFlow: 500 },
+  { id: "西本署33", lat: 34.242024, lon: 132.563885, origFlow: 1900 },
+  { id: "西本署34", lat: 34.242017, lon: 132.563404, origFlow: 1200 },
+  { id: "西本署35", lat: 34.2425, lon: 132.56375, origFlow: 600 },
+  { id: "西本署36", lat: 34.242776, lon: 132.564723, origFlow: 2000 },
+  { id: "西本署37", lat: 34.243405, lon: 132.565274, origFlow: 2000 },
+  { id: "西本署38", lat: 34.24411, lon: 132.565964, origFlow: 2000 }
+];
+
+const LS_DATA_KEY = 'kure_hydrant_csv_data_v3';
+const LS_UPDATES_KEY = 'kure_hydrant_updates_v3';
+const LS_SOURCE_NAME_KEY = 'kure_hydrant_source_name_v3';
+const LS_LEGEND_VISIBLE_KEY = 'kure_hydrant_legend_visible_v1';
+const LS_SV_EXPANDED_KEY = 'kure_hydrant_sv_expanded_v1';
+
+let baseHydrants = []; // [{ id, lat, lon, origFlow }]
+let updates = {};      // { [id]: { flow, type, note, updatedAt } }
+let hydrants = [];     // マージ済みデータ
+let hydrantById = new Map();
+let selectedId = null;
+let currentBaseLayerKey = 'pale';
+let isSvExpanded = true;
+
+// iOS / iPadOS 判定（iPadOSのデスクトップ表示モードも含む）
+function isIOSDevice() {
+  const ua = navigator.userAgent || '';
+  return /iPad|iPhone|iPod/.test(ua) || (navigator.platform === 'MacIntel' && navigator.maxTouchPoints > 1);
+}
+
+// 基準点と半径フィルタ状態
+let referenceMode = 'CENTER'; // 'GPS' | 'CENTER'
+let referenceLatLng = L.latLng(34.2422, 132.5682); // 初期は呉市西本署周辺
+let radiusCircle = null;
+let referenceMarker = null;
+
+// 国土地理院タイル定義（アクセスブロックされない国内公式タイル）
+const GSI_LAYERS = {
+  std: L.tileLayer('https://cyberjapandata.gsi.go.jp/xyz/std/{z}/{x}/{y}.png', {
+    maxNativeZoom: 18,
+    maxZoom: 20,
+    attribution: '<a href="https://maps.gsi.go.jp/development/ichiran.html" target="_blank" rel="noopener">地理院タイル</a>'
+  }),
+  pale: L.tileLayer('https://cyberjapandata.gsi.go.jp/xyz/pale/{z}/{x}/{y}.png', {
+    maxNativeZoom: 18,
+    maxZoom: 20,
+    attribution: '<a href="https://maps.gsi.go.jp/development/ichiran.html" target="_blank" rel="noopener">地理院タイル</a>'
+  }),
+  photo: L.tileLayer('https://cyberjapandata.gsi.go.jp/xyz/seamlessphoto/{z}/{x}/{y}.jpg', {
+    maxNativeZoom: 18,
+    maxZoom: 20,
+    attribution: '<a href="https://maps.gsi.go.jp/development/ichiran.html" target="_blank" rel="noopener">地理院タイル</a>'
+  })
+};
+
+// Leaflet マップ初期化
+const map = L.map('map', {
+  center: [34.2422, 132.5682],
+  zoom: 16,
+  maxZoom: 20,
+  layers: [GSI_LAYERS.pale],
+  zoomControl: true
+});
+
+// 凡例の表示・非表示切替（状態保存付き）
+function toggleLegend(show) {
+  const card = document.getElementById('legendCard');
+  const showBtn = document.getElementById('legendShowBtn');
+  if (!card || !showBtn) return;
+
+  if (show) {
+    card.classList.remove('hidden');
+    showBtn.classList.add('hidden');
+  } else {
+    card.classList.add('hidden');
+    showBtn.classList.remove('hidden');
+  }
+  try {
+    localStorage.setItem(LS_LEGEND_VISIBLE_KEY, show ? '1' : '0');
+  } catch (e) {}
+}
+
+// ストリートビューの折りたたみ・展開切替
+function toggleStreetViewEmbed(forceState) {
+  isSvExpanded = typeof forceState === 'boolean' ? forceState : !isSvExpanded;
+  const svBody = document.getElementById('streetViewBody');
+  const toggleBtn = document.getElementById('btnToggleSvEmbed');
+
+  if (isSvExpanded) {
+    svBody.classList.remove('hidden');
+    toggleBtn.textContent = '折りたたむ';
+    if (selectedId) {
+      const h = hydrantById.get(selectedId);
+      if (h) updateStreetViewForHydrant(h);
+    }
+  } else {
+    svBody.classList.add('hidden');
+    toggleBtn.textContent = '表示する';
+  }
+  try {
+    localStorage.setItem(LS_SV_EXPANDED_KEY, isSvExpanded ? '1' : '0');
+  } catch (e) {}
+}
+
+// 指定した消火栓の座標でGoogleストリートビューを更新
+function updateStreetViewForHydrant(h) {
+  const lat = Number(h.lat).toFixed(6);
+  const lon = Number(h.lon).toFixed(6);
+
+  // Google マップ公式ユニバーサルURL（スマホではGoogleマップアプリのストリートビュー、PCではブラウザで開く）
+  const externalUrl = `https://www.google.com/maps/@?api=1&map_action=pano&viewpoint=${lat},${lon}`;
+  const extLinkEl = document.getElementById('streetViewExternalLink');
+  if (extLinkEl) {
+    extLinkEl.href = externalUrl;
+  }
+
+  // APIキー不要で動作する埋め込みストリートビュー（output=svembed）
+  const embedUrl = `https://maps.google.com/maps?layer=c&cbll=${lat},${lon}&cbp=12,0,0,0,0&hl=ja&output=svembed`;
+  const frameEl = document.getElementById('streetViewFrame');
+  if (frameEl && isSvExpanded) {
+    if (frameEl.dataset.currentCoords !== `${lat},${lon}`) {
+      frameEl.src = embedUrl;
+      frameEl.dataset.currentCoords = `${lat},${lon}`;
+    }
+  }
+}
+
+// 地図背景切替（標準地図 / 淡色地図 / 航空写真）
+function setBaseLayer(key) {
+  if (!GSI_LAYERS[key] || currentBaseLayerKey === key) return;
+  map.removeLayer(GSI_LAYERS[currentBaseLayerKey]);
+  GSI_LAYERS[key].addTo(map);
+  currentBaseLayerKey = key;
+
+  const mapEl = document.getElementById('map');
+  if (key === 'photo') {
+    mapEl.classList.add('photo-mode');
+  } else {
+    mapEl.classList.remove('photo-mode');
+  }
+
+  const btnMap = {
+    std: document.getElementById('layerBtnStd'),
+    pale: document.getElementById('layerBtnPale'),
+    photo: document.getElementById('layerBtnPhoto')
+  };
+  Object.keys(btnMap).forEach(k => {
+    if (k === key) {
+      btnMap[k].className = 'px-2.5 py-1.5 rounded-lg text-xs font-extrabold bg-slate-900 text-white shadow-xs transition cursor-pointer';
+    } else {
+      btnMap[k].className = 'px-2.5 py-1.5 rounded-lg text-xs font-bold text-slate-700 hover:bg-slate-100 transition cursor-pointer';
+    }
+  });
+}
+
+const markerCluster = L.markerClusterGroup({
+  chunkedLoading: true,
+  maxClusterRadius: 40,
+  spiderfyOnMaxZoom: true,
+  showCoverageOnHover: false,
+  disableClusteringAtZoom: 16
+});
+map.addLayer(markerCluster);
+
+// 2点間の距離計算（メートル: Haversine公式）
+function calcDistanceMeters(lat1, lon1, lat2, lon2) {
+  const R = 6371000;
+  const toRad = deg => deg * Math.PI / 180;
+  const dLat = toRad(lat2 - lat1);
+  const dLon = toRad(lon2 - lon1);
+  const a = Math.sin(dLat / 2) * Math.sin(dLat / 2) +
+            Math.cos(toRad(lat1)) * Math.cos(toRad(lat2)) *
+            Math.sin(dLon / 2) * Math.sin(dLon / 2);
+  const c = 2 * Math.atan2(Math.sqrt(a), Math.sqrt(1 - a));
+  return R * c;
+}
+
+// 初期化処理
+function initApp() {
+  try {
+    const savedBase = localStorage.getItem(LS_DATA_KEY);
+    const savedUpdates = localStorage.getItem(LS_UPDATES_KEY);
+    const savedName = localStorage.getItem(LS_SOURCE_NAME_KEY);
+    const savedLegend = localStorage.getItem(LS_LEGEND_VISIBLE_KEY);
+    const savedSv = localStorage.getItem(LS_SV_EXPANDED_KEY);
+
+    if (savedBase) {
+      baseHydrants = JSON.parse(savedBase);
+      updateDataSourceBadge(savedName || '読込済みCSV', true);
+    } else {
+      baseHydrants = SAMPLE_HYDRANTS.map(item => ({ ...item }));
+      updateDataSourceBadge('サンプルデータ表示中', false);
+    }
+
+    updates = savedUpdates ? JSON.parse(savedUpdates) : {};
+
+    if (savedLegend === '0') {
+      toggleLegend(false);
+    }
+    if (savedSv === '0') {
+      toggleStreetViewEmbed(false);
+    }
+  } catch (e) {
+    console.error(e);
+    baseHydrants = SAMPLE_HYDRANTS.map(item => ({ ...item }));
+    updates = {};
+  }
+
+  if (isIOSDevice()) {
+    const iosHint = document.getElementById('iosExportHint');
+    if (iosHint) iosHint.classList.remove('hidden');
+  }
+
+  mergeData();
+  updateReferenceCircle();
+  renderMarkers();
+
+  const validCoords = hydrants.filter(h => h.lat > 33 && h.lat < 35 && h.lon > 131 && h.lon < 134);
+  if (validCoords.length > 0) {
+    const bounds = L.latLngBounds(validCoords.map(h => [h.lat, h.lon]));
+    map.fitBounds(bounds, { padding: [30, 30], maxZoom: 16 });
+  }
+}
+
+function updateDataSourceBadge(label, isCustomCsv) {
+  const badge = document.getElementById('dataSourceBadge');
+  const restoreBtn = document.getElementById('btnRestoreSample');
+  badge.textContent = label;
+  if (isCustomCsv) {
+    badge.className = 'inline-block text-[11px] bg-blue-900 text-blue-100 border border-blue-700 px-2 py-0.5 rounded-full';
+    restoreBtn.classList.remove('hidden');
+  } else {
+    badge.className = 'hidden md:inline-block text-[11px] bg-slate-700 text-slate-200 px-2 py-0.5 rounded-full';
+    restoreBtn.classList.add('hidden');
+  }
+}
+
+function mergeData() {
+  hydrants = [];
+  hydrantById.clear();
+
+  baseHydrants.forEach(item => {
+    const upd = updates[item.id];
+    const merged = {
+      id: item.id,
+      lat: item.lat,
+      lon: item.lon,
+      origFlow: item.origFlow,
+      flow: upd ? upd.flow : item.origFlow,
+      type: upd ? (upd.type || '') : (item.type || ''),
+      note: upd ? (upd.note || '') : (item.note || ''),
+      updatedAt: upd ? upd.updatedAt : (item.updatedAt || null),
+      isUpdated: !!upd
+    };
+    hydrants.push(merged);
+    hydrantById.set(merged.id, merged);
+  });
+
+  document.getElementById('totalCount').textContent = hydrants.length.toLocaleString();
+  document.getElementById('updatedCount').textContent = Object.keys(updates).length.toLocaleString();
+}
+
+// 基準円（半径500m等）の描画更新
+function updateReferenceCircle() {
+  const radiusVal = document.getElementById('radiusSelect').value;
+
+  if (radiusCircle) {
+    map.removeLayer(radiusCircle);
+    radiusCircle = null;
+  }
+  if (referenceMarker) {
+    map.removeLayer(referenceMarker);
+    referenceMarker = null;
+  }
+
+  if (radiusVal === 'ALL' || !referenceLatLng) return;
+
+  const radiusMeters = parseInt(radiusVal, 10);
+
+  // 半径円を描画
+  radiusCircle = L.circle(referenceLatLng, {
+    radius: radiusMeters,
+    color: referenceMode === 'GPS' ? '#2563eb' : '#0d9488',
+    weight: 2,
+    fillColor: referenceMode === 'GPS' ? '#3b82f6' : '#14b8a6',
+    fillOpacity: 0.08,
+    dashArray: referenceMode === 'GPS' ? null : '6, 6'
+  }).addTo(map);
+
+  // 基準点マーカーを描画
+  if (referenceMode === 'GPS') {
+    referenceMarker = L.marker(referenceLatLng, {
+      icon: L.divIcon({
+        className: '',
+        html: '<div class="gps-pulse"></div>',
+        iconSize: [18, 18],
+        iconAnchor: [9, 9]
+      })
+    }).addTo(map).bindTooltip('現在地 (GPS)', { direction: 'top' });
+  } else {
+    referenceMarker = L.circleMarker(referenceLatLng, {
+      radius: 6,
+      color: '#0f766e',
+      fillColor: '#14b8a6',
+      fillOpacity: 0.9,
+      weight: 2
+    }).addTo(map).bindTooltip('検索基準点（地図中心）', { direction: 'top' });
+  }
+}
+
+// 給水量に応じたピンカラー取得
+function getPinColor(flow) {
+  if (flow >= 2000) return '#2563eb'; // 青
+  if (flow >= 1000) return '#16a34a'; // 緑
+  if (flow > 0) return '#ea580c';     // 橙
+  return '#64748b';                   // 灰
+}
+
+// あいまい検索用の文字列正規化（全角英数→半角、カタカナ→ひらがな、小文字化、空白整理）
+function normalizeFuzzyText(str) {
+  if (!str) return '';
+  return String(str)
+    .normalize('NFKC')
+    .toLowerCase()
+    .replace(/[\u30a1-\u30f6]/g, ch => String.fromCharCode(ch.charCodeAt(0) - 0x60))
+    .replace(/\s+/g, ' ')
+    .trim();
+}
+
+// 漢字エリア名の読み仮名マップ
+const AREA_READINGS = {
+  '西本署': 'にしほんしょ',
+  '東本署': 'ひがしほんしょ',
+  '昭和': 'しょうわ',
+  '音戸': 'おんど',
+  '安浦': 'やすうら',
+  '阿賀': 'あが',
+  '倉橋': 'くらはし',
+  '川尻': 'かわじり',
+  '吉浦': 'よしうら',
+  '宮原': 'みやはら',
+  '警固屋': 'けごや',
+  '仁方': 'にがた',
+  '本通': 'ほんどおり',
+  '豊': 'ゆたか',
+  '長浜': 'ながはま',
+  '郷原': 'ごうはら',
+  '蒲刈': 'かまがり',
+  '天応': 'てんのう',
+  '豊浜': 'とよはま',
+  '下蒲刈': 'しもかまがり'
+};
+
+function buildSearchableTarget(h) {
+  let reading = '';
+  for (const [kanji, kana] of Object.entries(AREA_READINGS)) {
+    if (h.id.includes(kanji)) {
+      reading += ' ' + h.id.replace(kanji, kana);
+    }
+  }
+  return normalizeFuzzyText(`${h.id} ${reading} ${h.type || ''} ${h.note || ''} ${h.flow}`);
+}
+
+function onSearchInput() {
+  const input = document.getElementById('searchInput');
+  const clearBtn = document.getElementById('clearSearchBtn');
+  if (input.value.trim().length > 0) {
+    clearBtn.classList.remove('hidden');
+  } else {
+    clearBtn.classList.add('hidden');
+  }
+  renderMarkers(true);
+}
+
+function clearSearchInput() {
+  const input = document.getElementById('searchInput');
+  input.value = '';
+  document.getElementById('clearSearchBtn').classList.add('hidden');
+  renderMarkers(false);
+}
+
+function createPinIcon(h, showLabel) {
+  const color = getPinColor(h.flow);
+  const shortFlow = h.flow >= 1000 ? (h.flow / 1000).toFixed(1).replace(/\.0$/, '') + 'k' : h.flow;
+  const updatedCls = h.isUpdated ? 'hydrant-updated-ring' : '';
+  const selectedCls = h.id === selectedId ? 'hydrant-selected-ring' : '';
+
+  if (showLabel) {
+    return L.divIcon({
+      className: '',
+      html: `<div class="hydrant-pin-wrap">
+               <div class="hydrant-pin ${updatedCls} ${selectedCls}" style="background:${color};width:30px;height:30px;">${shortFlow}</div>
+               <div class="hydrant-label">${escapeHtml(h.id)} (${h.flow.toLocaleString()})</div>
+             </div>`,
+      iconSize: [96, 48],
+      iconAnchor: [48, 15]
+    });
+  }
+
+  return L.divIcon({
+    className: '',
+    html: `<div class="hydrant-pin ${updatedCls} ${selectedCls}" style="background:${color};width:30px;height:30px;">${shortFlow}</div>`,
+    iconSize: [30, 30],
+    iconAnchor: [15, 15]
+  });
+}
+
+// 現在地周辺（半径500m）モード
+function activateGpsRadiusMode() {
+  if (!navigator.geolocation) {
+    showToast('⚠️ この端末・ブラウザはGPS位置情報に対応していません');
+    return;
+  }
+  showToast('📡 現在地を取得しています...');
+  navigator.geolocation.getCurrentPosition(
+    pos => {
+      referenceMode = 'GPS';
+      referenceLatLng = L.latLng(pos.coords.latitude, pos.coords.longitude);
+
+      const radiusSel = document.getElementById('radiusSelect');
+      if (radiusSel.value === 'ALL') radiusSel.value = '500';
+
+      updateModeButtonStyles();
+      updateReferenceCircle();
+      renderMarkers();
+
+      if (radiusCircle) {
+        map.fitBounds(radiusCircle.getBounds(), { padding: [20, 20] });
+      } else {
+        map.setView(referenceLatLng, 16);
+      }
+      showToast(`📍 現在地周辺（半径${radiusSel.value}m）の消火栓を表示しました`);
+    },
+    err => {
+      showToast('⚠️ 現在地を取得できませんでした（位置情報許可を確認してください）');
+    },
+    { enableHighAccuracy: true, timeout: 10000 }
+  );
+}
+
+// 地図中心基準モード
+function activateCenterRadiusMode() {
+  referenceMode = 'CENTER';
+  referenceLatLng = map.getCenter();
+
+  const radiusSel = document.getElementById('radiusSelect');
+  if (radiusSel.value === 'ALL') radiusSel.value = '500';
+
+  updateModeButtonStyles();
+  updateReferenceCircle();
+  renderMarkers();
+  showToast(`🎯 現在の地図中心から半径${radiusSel.value}mの消火栓を表示しました`);
+}
+
+function onRadiusChange() {
+  const val = document.getElementById('radiusSelect').value;
+  if (val !== 'ALL' && referenceMode === 'CENTER') {
+    referenceLatLng = map.getCenter();
+  }
+  updateReferenceCircle();
+
+  if (val !== 'ALL' && radiusCircle) {
+    map.fitBounds(radiusCircle.getBounds(), { padding: [24, 24], animate: false });
+    if (referenceMode === 'CENTER') {
+      referenceLatLng = map.getCenter();
+      updateReferenceCircle();
+    }
+    renderMarkers();
+    showToast(`半径 ${val === '1000' ? '1km' : val === '2000' ? '2km' : val + 'm'} 以内の消火栓を表示しました`);
+  } else if (val === 'ALL') {
+    renderMarkers();
+    const validCoords = hydrants.filter(h => h.lat > 33 && h.lat < 35 && h.lon > 131 && h.lon < 134);
+    if (validCoords.length > 0) {
+      const bounds = L.latLngBounds(validCoords.map(h => [h.lat, h.lon]));
+      map.fitBounds(bounds, { padding: [30, 30], maxZoom: 16 });
+    }
+    showToast('すべての消火栓（全域）を表示しました');
+  }
+}
+
+// 地図のドラッグ移動中・移動完了・ズーム時に表示円と対象消火栓を即時再描画
+map.on('move', () => {
+  if (referenceMode === 'CENTER' && document.getElementById('radiusSelect').value !== 'ALL') {
+    referenceLatLng = map.getCenter();
+    if (radiusCircle) radiusCircle.setLatLng(referenceLatLng);
+    if (referenceMarker) referenceMarker.setLatLng(referenceLatLng);
+  }
+});
+
+map.on('moveend zoomend', () => {
+  if (referenceMode === 'CENTER' && document.getElementById('radiusSelect').value !== 'ALL') {
+    referenceLatLng = map.getCenter();
+    updateReferenceCircle();
+  }
+  renderMarkers();
+});
+
+function updateModeButtonStyles() {
+  const btnGps = document.getElementById('btnGpsRadius');
+  const btnCenter = document.getElementById('btnCenterRadius');
+  if (!btnGps || !btnCenter) return;
+
+  if (referenceMode === 'GPS') {
+    btnGps.className = 'px-2.5 py-1.5 rounded-md text-xs font-extrabold flex items-center gap-1 bg-blue-600 text-white shadow-xs transition cursor-pointer';
+    btnCenter.className = 'px-2.5 py-1.5 rounded-md text-xs font-semibold flex items-center gap-1 text-slate-600 hover:bg-white hover:text-slate-900 transition cursor-pointer';
+  } else {
+    btnGps.className = 'px-2.5 py-1.5 rounded-md text-xs font-semibold flex items-center gap-1 text-slate-600 hover:bg-white hover:text-slate-900 transition cursor-pointer';
+    btnCenter.className = 'px-2.5 py-1.5 rounded-md text-xs font-extrabold flex items-center gap-1 bg-teal-600 text-white shadow-xs transition cursor-pointer';
+  }
+}
+
+// 消火栓詳細ドロワー表示
+function openDetailDrawer(id) {
+  const h = hydrantById.get(id);
+  if (!h) return;
+  selectedId = id;
+
+  document.getElementById('detailId').textContent = h.id;
+  document.getElementById('detailCurrentFlow').textContent = `${h.flow.toLocaleString()} L/min`;
+  document.getElementById('detailOrigFlow').textContent = `${h.origFlow.toLocaleString()} L/min`;
+  document.getElementById('detailLatLon').textContent = `${h.lat.toFixed(6)}, ${h.lon.toFixed(6)}`;
+
+  if (referenceLatLng) {
+    const dist = calcDistanceMeters(referenceLatLng.lat, referenceLatLng.lng, h.lat, h.lon);
+    document.getElementById('detailDistance').textContent = `約 ${Math.round(dist)} m`;
+  } else {
+    document.getElementById('detailDistance').textContent = '-';
+  }
+
+  document.getElementById('inputFlow').value = h.flow;
+  document.getElementById('inputType').value = h.type || '';
+  document.getElementById('inputNote').value = h.note || '';
+
+  const badge = document.getElementById('detailBadge');
+  const revertBtn = document.getElementById('btnRevertSingle');
+  if (h.isUpdated) {
+    badge.textContent = '更新済';
+    badge.className = 'text-[11px] font-bold px-2 py-0.5 rounded-full bg-amber-100 text-amber-900 border border-amber-300';
+    revertBtn.classList.remove('hidden');
+  } else {
+    badge.textContent = '未更新';
+    badge.className = 'text-[11px] font-bold px-2 py-0.5 rounded-full bg-slate-200 text-slate-700';
+    revertBtn.classList.add('hidden');
+  }
+
+  document.getElementById('detailUpdatedAt').textContent = h.updatedAt ? `最終更新日時: ${h.updatedAt}` : '';
+
+  // ストリートビュー更新
+  updateStreetViewForHydrant(h);
+
+  document.getElementById('detailDrawer').classList.remove('hidden');
+  setTimeout(() => map.invalidateSize(), 60);
+
+  renderMarkers();
+}
+
+function closeDetailDrawer() {
+  selectedId = null;
+  document.getElementById('detailDrawer').classList.add('hidden');
+  setTimeout(() => map.invalidateSize(), 60);
+  renderMarkers();
+}
+
+function setPresetFlow(val) {
+  document.getElementById('inputFlow').value = val;
+}
+
+function saveSelectedHydrant() {
+  if (!selectedId) return;
+  const h = hydrantById.get(selectedId);
+  if (!h) return;
+
+  const flowVal = parseInt(document.getElementById('inputFlow').value, 10);
+  if (isNaN(flowVal) || flowVal < 0) {
+    showToast('⚠️ 給水量は0以上の数値を入力してください');
+    return;
+  }
+
+  const typeVal = document.getElementById('inputType').value;
+  const noteVal = document.getElementById('inputNote').value.trim();
+
+  updates[selectedId] = {
+    flow: flowVal,
+    type: typeVal,
+    note: noteVal,
+    updatedAt: new Date().toLocaleString('ja-JP')
+  };
+
+  localStorage.setItem(LS_UPDATES_KEY, JSON.stringify(updates));
+  mergeData();
+  openDetailDrawer(selectedId);
+  showToast(`✅ 「${selectedId}」を ${flowVal.toLocaleString()} L/min に更新しました`);
+}
+
+function revertSelectedHydrant() {
+  if (!selectedId || !updates[selectedId]) return;
+  delete updates[selectedId];
+  localStorage.setItem(LS_UPDATES_KEY, JSON.stringify(updates));
+  mergeData();
+  openDetailDrawer(selectedId);
+  showToast(`↩️ 「${selectedId}」を元の給水量に戻しました`);
+}
+
+// CSV読み込み処理（UTF-8 / Shift-JIS 自動判定対応）
+function handleCSVUpload(event) {
+  const file = event.target.files[0];
+  if (!file) return;
+
+  const reader = new FileReader();
+  reader.onload = function(e) {
+    const buffer = e.target.result;
+    let text = new TextDecoder('utf-8').decode(buffer);
+    if (text.includes('\uFFFD')) {
+      text = new TextDecoder('shift-jis').decode(buffer);
+    }
+
+    parseAndLoadCSV(text, file.name);
+    event.target.value = '';
+  };
+  reader.readAsArrayBuffer(file);
+}
+
+function parseCSVLine(line) {
+  const result = [];
+  let cur = '';
+  let inQuotes = false;
+  for (let i = 0; i < line.length; i++) {
+    const ch = line[i];
+    if (ch === '"') {
+      if (inQuotes && line[i + 1] === '"') {
+        cur += '"';
+        i++;
+      } else {
+        inQuotes = !inQuotes;
+      }
+    } else if (ch === ',' && !inQuotes) {
+      result.push(cur.trim());
+      cur = '';
+    } else {
+      cur += ch;
+    }
+  }
+  result.push(cur.trim());
+  return result;
+}
+
+function parseAndLoadCSV(text, fileName) {
+  const lines = text.replace(/^\uFEFF/, '').split(/\r?\n/).filter(l => l.trim() !== '');
+  if (lines.length < 2) {
+    showToast('⚠️ CSVデータが空か、有効な行がありません');
+    return;
+  }
+
+  const headers = parseCSVLine(lines[0]);
+  const idIdx = headers.findIndex(h => h.includes('消火栓番号') || h.includes('番号') || h.toLowerCase() === 'id' || h.toLowerCase() === 'name');
+  const latIdx = headers.findIndex(h => h.includes('緯度') || h.toLowerCase() === 'lat' || h.toLowerCase() === 'latitude');
+  const lonIdx = headers.findIndex(h => h.includes('経度') || h.toLowerCase() === 'lon' || h.toLowerCase() === 'lng' || h.toLowerCase() === 'longitude');
+  const flowIdx = headers.findIndex(h => h.includes('給水量') || h.toLowerCase() === 'flow');
+  const typeIdx = headers.findIndex(h => h.includes('種別'));
+  const noteIdx = headers.findIndex(h => h.includes('備考') || h.includes('メモ'));
+  const origIdx = headers.findIndex(h => h.includes('変更前'));
+  const statusIdx = headers.findIndex(h => h.includes('更新状態'));
+  const dateIdx = headers.findIndex(h => h.includes('更新日時'));
+
+  if (idIdx === -1 || latIdx === -1 || lonIdx === -1 || flowIdx === -1) {
+    showToast('⚠️ CSVヘッダーに「消火栓番号,緯度,経度,給水量」が必要です');
+    return;
+  }
+
+  const parsedBase = [];
+  const parsedUpdates = {};
+
+  for (let i = 1; i < lines.length; i++) {
+    const cols = parseCSVLine(lines[i]);
+    const id = cols[idIdx];
+    const lat = parseFloat(cols[latIdx]);
+    const lon = parseFloat(cols[lonIdx]);
+    const flowStr = String(cols[flowIdx] || '0').replace(/,/g, '');
+    const flow = parseInt(flowStr, 10);
+
+    if (!id || isNaN(lat) || isNaN(lon)) continue;
+    const validFlow = isNaN(flow) ? 0 : flow;
+    const origFlow = (origIdx !== -1 && !isNaN(parseInt(String(cols[origIdx] || '').replace(/,/g, ''), 10)))
+      ? parseInt(String(cols[origIdx]).replace(/,/g, ''), 10)
+      : validFlow;
+
+    parsedBase.push({
+      id,
+      lat,
+      lon,
+      origFlow
+    });
+
+    const isUpdatedRow = (statusIdx !== -1 && cols[statusIdx] === '更新済') || (origIdx !== -1 && validFlow !== origFlow);
+    if (isUpdatedRow || (typeIdx !== -1 && cols[typeIdx]) || (noteIdx !== -1 && cols[noteIdx])) {
+      parsedUpdates[id] = {
+        flow: validFlow,
+        type: typeIdx !== -1 ? (cols[typeIdx] || '') : '',
+        note: noteIdx !== -1 ? (cols[noteIdx] || '') : '',
+        updatedAt: (dateIdx !== -1 && cols[dateIdx]) ? cols[dateIdx] : new Date().toLocaleString('ja-JP')
+      };
+    }
+  }
+
+  if (parsedBase.length === 0) {
+    showToast('⚠️ 有効な座標を持つ消火栓データが見つかりませんでした');
+    return;
+  }
+
+  baseHydrants = parsedBase;
+  updates = parsedUpdates;
+  selectedId = null;
+  document.getElementById('detailDrawer').classList.add('hidden');
+
+  localStorage.setItem(LS_DATA_KEY, JSON.stringify(baseHydrants));
+  localStorage.setItem(LS_UPDATES_KEY, JSON.stringify(updates));
+  localStorage.setItem(LS_SOURCE_NAME_KEY, fileName);
+
+  updateDataSourceBadge(`${fileName} (${baseHydrants.length}件)`, true);
+  mergeData();
+
+  const validCoords = baseHydrants.filter(h => h.lat > 33 && h.lat < 35 && h.lon > 131 && h.lon < 134);
+  if (validCoords.length > 0) {
+    const bounds = L.latLngBounds(validCoords.map(h => [h.lat, h.lon]));
+    map.fitBounds(bounds, { padding: [30, 30], maxZoom: 16 });
+    if (referenceMode === 'CENTER') {
+      referenceLatLng = map.getCenter();
+    }
+  }
+
+  updateReferenceCircle();
+  renderMarkers();
+  showToast(`📂 ${fileName} から ${baseHydrants.length.toLocaleString()} 件を読み込みました`);
+}
+
+function restoreSampleData() {
+  localStorage.removeItem(LS_DATA_KEY);
+  localStorage.removeItem(LS_UPDATES_KEY);
+  localStorage.removeItem(LS_SOURCE_NAME_KEY);
+  baseHydrants = SAMPLE_HYDRANTS.map(item => ({ ...item }));
+  updates = {};
+  selectedId = null;
+  document.getElementById('detailDrawer').classList.add('hidden');
+
+  updateDataSourceBadge('サンプルデータ表示中', false);
+  mergeData();
+  referenceMode = 'CENTER';
+  referenceLatLng = map.getCenter();
+  updateModeButtonStyles();
+  updateReferenceCircle();
+  renderMarkers();
+}
+
+// マーカー描画（半径フィルタ・あいまい検索・給水量区分適用）
+function renderMarkers(autoFocusOnSearch = false) {
+  const rawQuery = document.getElementById('searchInput').value;
+  const normQuery = normalizeFuzzyText(rawQuery);
+  const tokens = normQuery ? normQuery.split(' ').filter(Boolean) : [];
+  const isSearching = tokens.length > 0;
+
+  const radiusVal = document.getElementById('radiusSelect').value;
+  const flowFilter = document.getElementById('flowFilterSelect').value;
+  const radiusMeters = radiusVal === 'ALL' ? Infinity : parseInt(radiusVal, 10);
+  const showLabel = map.getZoom() >= 17;
+
+  if (!isSearching && radiusVal !== 'ALL') {
+    if (referenceMode === 'CENTER') {
+      referenceLatLng = map.getCenter();
+    }
+    updateReferenceCircle();
+  }
+
+  markerCluster.clearLayers();
+  const newMarkers = [];
+  const matchedHydrants = [];
+
+  for (let i = 0; i < hydrants.length; i++) {
+    const h = hydrants[i];
+
+    if (isSearching) {
+      const target = buildSearchableTarget(h);
+      const isMatch = tokens.every(token => target.includes(token));
+      if (!isMatch) continue;
+    }
+
+    if (flowFilter === 'ZERO' && h.flow !== 0) continue;
+    if (flowFilter === 'LOW' && (h.flow <= 0 || h.flow >= 1000)) continue;
+    if (flowFilter === 'MID' && (h.flow < 1000 || h.flow >= 2000)) continue;
+    if (flowFilter === 'HIGH' && h.flow < 2000) continue;
+    if (flowFilter === 'UPDATED' && !h.isUpdated) continue;
+
+    let dist = null;
+    if (referenceLatLng) {
+      dist = calcDistanceMeters(referenceLatLng.lat, referenceLatLng.lng, h.lat, h.lon);
+      if (!isSearching && radiusMeters !== Infinity && dist > radiusMeters) {
+        continue;
+      }
+    }
+
+    matchedHydrants.push(h);
+    const marker = L.marker([h.lat, h.lon], { icon: createPinIcon(h, showLabel) });
+    marker.on('click', () => openDetailDrawer(h.id));
+
+    const distText = dist !== null ? `<br>距離: 約${Math.round(dist)}m` : '';
+    const typeText = h.type ? `<br>種別: ${escapeHtml(h.type)}` : '';
+    marker.bindTooltip(
+      `<div class="text-xs font-sans"><strong>${escapeHtml(h.id)}</strong><br>給水量: <b>${h.flow.toLocaleString()}</b> L/min${typeText}${distText}</div>`,
+      { direction: 'top', offset: [0, -12] }
+    );
+    newMarkers.push(marker);
+  }
+
+  if (newMarkers.length > 0) {
+    markerCluster.addLayers(newMarkers);
+  }
+  document.getElementById('visibleCount').textContent = newMarkers.length.toLocaleString();
+
+  if (autoFocusOnSearch && isSearching && matchedHydrants.length > 0) {
+    const validMatched = matchedHydrants.filter(h => h.lat > 33 && h.lat < 35 && h.lon > 131 && h.lon < 134);
+    if (validMatched.length === 1) {
+      map.setView([validMatched[0].lat, validMatched[0].lon], Math.max(map.getZoom(), 17));
+    } else if (validMatched.length > 1) {
+      const bounds = L.latLngBounds(validMatched.map(h => [h.lat, h.lon]));
+      map.fitBounds(bounds, { padding: [40, 40], maxZoom: 17 });
+    }
+  }
+}
+
+// CSVデータの生成共通関数
+function buildCSVPayload(mode) {
+  const rows = [];
+  const dateTag = new Date().toISOString().slice(0, 10).replace(/-/g, '');
+  let filename = `消火栓位置情報_更新済_${dateTag}.csv`;
+
+  if (mode === 'standard') {
+    rows.push(['消火栓番号', '緯度', '経度', '給水量']);
+    hydrants.forEach(h => {
+      rows.push([h.id, h.lat, h.lon, h.flow]);
+    });
+  } else if (mode === 'detailed') {
+    rows.push(['消火栓番号', '緯度', '経度', '給水量', '変更前給水量', '更新状態', '種別', '備考', '更新日時']);
+    hydrants.forEach(h => {
+      rows.push([
+        h.id,
+        h.lat,
+        h.lon,
+        h.flow,
+        h.origFlow,
+        h.isUpdated ? '更新済' : '未更新',
+        h.type || '',
+        h.note || '',
+        h.updatedAt || ''
+      ]);
+    });
+    filename = `消火栓位置情報_詳細履歴付_${dateTag}.csv`;
+  } else if (mode === 'updated_only') {
+    const target = hydrants.filter(h => h.isUpdated);
+    if (target.length === 0) {
+      showToast('⚠️ 更新済みの消火栓がありません');
+      return null;
+    }
+    rows.push(['消火栓番号', '緯度', '経度', '給水量', '変更前給水量', '種別', '備考', '更新日時']);
+    target.forEach(h => {
+      rows.push([h.id, h.lat, h.lon, h.flow, h.origFlow, h.type || '', h.note || '', h.updatedAt || '']);
+    });
+    filename = `消火栓位置情報_差分のみ_${dateTag}.csv`;
+  }
+
+  const csvBody = '\uFEFF' + rows.map(r =>
+    r.map(v => `"${String(v ?? '').replace(/"/g, '""')}"`).join(',')
+  ).join('\r\n');
+
+  return { csvBody, filename };
+}
+
+// iPhone(Safari / ファイルアプリ内プレビュー / WebView)およびPC全対応のCSV保存・共有処理
+async function exportCSV(mode, method = 'auto') {
+  const payload = buildCSVPayload(mode);
+  if (!payload) {
+    closeModal('exportModal');
+    return;
+  }
+  const { csvBody, filename } = payload;
+
+  // クリップボードコピー指定時
+  if (method === 'copy') {
+    try {
+      await navigator.clipboard.writeText(csvBody);
+      closeModal('exportModal');
+      showToast('📋 CSVデータをクリップボードにコピーしました');
+      return;
+    } catch (err) {
+      const ta = document.createElement('textarea');
+      ta.value = csvBody;
+      ta.style.position = 'fixed';
+      ta.style.opacity = '0';
+      document.body.appendChild(ta);
+      ta.select();
+      document.execCommand('copy');
+      document.body.removeChild(ta);
+      closeModal('exportModal');
+      showToast('📋 CSVデータをクリップボードにコピーしました');
+      return;
+    }
+  }
+
+  // 1. iPhone / iPad では Web Share API (Level 2 ファイル共有) を最優先で試行
+  // iOSの「”ファイル”に保存」、AirDrop、メール添付などが最も確実に動作します（HTTPS環境時）
+  if (isIOSDevice() && typeof File !== 'undefined' && navigator.canShare) {
+    try {
+      const csvFile = new File([csvBody], filename, { type: 'text/csv;charset=utf-8' });
+      // iOS Safariのバグ回避のため files のみを渡す
+      if (navigator.canShare({ files: [csvFile] })) {
+        await navigator.share({ files: [csvFile] });
+        closeModal('exportModal');
+        showToast(`✅ ${filename} の保存・共有メニューを開きました`);
+        return;
+      }
+    } catch (err) {
+      // ユーザーが共有シートをキャンセルした場合は何もしない
+      if (err && err.name === 'AbortError') {
+        return;
+      }
+      console.warn('Web Share API fallback:', err);
+    }
+  }
+
+  // 2. Blob URL + 遅延解放によるダウンロード
+  // 従来のコードでは click() 直後に URL.revokeObjectURL() していたため、
+  // iOS Safari の非同期ダウンロード確認ダイアログが出る前にURLが破棄され失敗していました。
+  try {
+    // ローカルHTML(file://)等で開いた場合のフォールバック判定
+    if (window.location.protocol === 'file:' && isIOSDevice()) {
+      const dataUri = 'data:text/csv;charset=utf-8,' + encodeURIComponent(csvBody);
+      const a = document.createElement('a');
+      a.href = dataUri;
+      a.download = filename;
+      document.body.appendChild(a);
+      a.click();
+      setTimeout(() => document.body.removeChild(a), 1000);
+      closeModal('exportModal');
+      showToast(`📥 ${filename} を出力しました`);
+      return;
+    }
+
+    const blob = new Blob([csvBody], { type: 'text/csv;charset=utf-8;' });
+    const url = URL.createObjectURL(blob);
+    const a = document.createElement('a');
+    a.style.display = 'none';
+    a.href = url;
+    a.download = filename;
+    document.body.appendChild(a);
+
+    // Safariでも確実にユーザー操作イベントとして認識させる
+    a.click();
+
+    // iOS Safariがダウンロード確認ダイアログを処理する時間を確保してから解放（60秒後）
+    setTimeout(() => {
+      if (a.parentNode) document.body.removeChild(a);
+      URL.revokeObjectURL(url);
+    }, 60000);
+
+    closeModal('exportModal');
+    showToast(`📥 ${filename} をダウンロードしました`);
+  } catch (e) {
+    console.error('CSV export error:', e);
+    showToast('⚠️ 保存に失敗しました。「📋 コピー」をお試しください');
+  }
+}
+
+// 旧関数名の互換維持
+function downloadCSV(mode) {
+  exportCSV(mode, 'auto');
+}
+
+// 更新履歴モーダル
+function openHistoryModal() {
+  const tbody = document.getElementById('historyTableBody');
+  tbody.innerHTML = '';
+  const updatedList = hydrants.filter(h => h.isUpdated);
+
+  if (updatedList.length === 0) {
+    tbody.innerHTML = '<tr><td colspan="6" class="p-6 text-center text-slate-400">まだ更新された消火栓はありません</td></tr>';
+  } else {
+    updatedList.forEach(h => {
+      const tr = document.createElement('tr');
+      tr.className = 'hover:bg-blue-50 cursor-pointer transition';
+      tr.onclick = () => {
+        closeModal('historyModal');
+        map.setView([h.lat, h.lon], 18);
+        openDetailDrawer(h.id);
+      };
+      tr.innerHTML = `
+        <td class="p-2.5 font-bold text-blue-700">${escapeHtml(h.id)}</td>
+        <td class="p-2.5 text-slate-600">${h.origFlow.toLocaleString()}</td>
+        <td class="p-2.5 font-extrabold text-amber-700">${h.flow.toLocaleString()}</td>
+        <td class="p-2.5 text-slate-700">${escapeHtml(h.type || '-')}</td>
+        <td class="p-2.5 text-slate-700">${escapeHtml(h.note || '-')}</td>
+        <td class="p-2.5 text-slate-500 text-[11px]">${escapeHtml(h.updatedAt || '-')}</td>
+      `;
+      tbody.appendChild(tr);
+    });
+  }
+  document.getElementById('historyModal').classList.remove('hidden');
+}
+
+function openExportModal() {
+  document.getElementById('exportModal').classList.remove('hidden');
+}
+
+function clearAllHistory() {
+  updates = {};
+  localStorage.removeItem(LS_UPDATES_KEY);
+  mergeData();
+  if (selectedId) openDetailDrawer(selectedId);
+  renderMarkers();
+  openHistoryModal();
+  showToast('🗑 すべての更新履歴をリセットしました');
+}
+
+function closeModal(id) {
+  document.getElementById(id).classList.add('hidden');
+}
+
+function escapeHtml(str) {
+  return String(str)
+    .replace(/&/g, '&amp;')
+    .replace(/</g, '&lt;')
+    .replace(/>/g, '&gt;')
+    .replace(/"/g, '&quot;');
+}
+
+function showToast(msg) {
+  const el = document.getElementById('toast');
+  el.textContent = msg;
+  el.classList.remove('hidden');
+  clearTimeout(window._toastTimer);
+  window._toastTimer = setTimeout(() => {
+    el.classList.add('hidden');
+  }, 3200);
+}
+
+// 起動
+window.addEventListener('DOMContentLoaded', initApp);
+</script>
+</body>
+</html>
